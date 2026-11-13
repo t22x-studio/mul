@@ -5,8 +5,6 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="referrer" content="no-referrer">
 <title>Multi-Translator</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect x='5' y='5' width='30' height='30' rx='8' fill='%23a6daec' stroke='%230096fa' stroke-width='4'/%3E%3C/svg%3E">
-
 <style>
 :root{--bg:#eef1f7;--card:#fff;--ink:#1d2433;--mute:#6b7487;--line:#dde2ee;--acc:#4c5bd4;--r:20px;--l1:90%;--l2:26%;--l3:97%;
 --font:ui-rounded,"SF Pro Rounded","Hiragino Maru Gothic ProN","Yu Gothic UI","PingFang TC","Microsoft JhengHei","Noto Sans CJK TC","Noto Sans TC","Noto Sans JP","Noto Sans KR","Malgun Gothic",system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -93,6 +91,7 @@ nav a.np{width:32px;height:32px;padding:0;border-radius:8px;display:inline-flex;
 .mid{justify-content:center}
 .flt{margin-top:8px}
 .flt select{max-width:100%}
+a.tx{color:var(--acc);text-decoration:none;display:block}
 @media(max-width:640px){nav a{padding:6px 9px}}
 </style>
 </head>
@@ -146,27 +145,58 @@ function parseCSV(s){
   if(f||row.length){row.push(f);out.push(row)}
   return out;
 }
-/* Row 1 = names, row 2 = language codes, data from row 3. VO columns are skipped (audio URL is rebuilt). */
+/* Column detection (no fixed order or count):
+   header rows: row 1 = names; row 2 = language codes if present (optional)
+   reserved by name: category, date, star, notes; ID and Input text by row-2 label
+   skipped: names ending VO / audio / voice
+   "X note" attaches to column X; columns full of http links become link columns
+   text columns: code from row 2, else from the name table, else a slug of the name
+   sign languages (ASL, BSL, JSL...) and unknown names get no audio */
+const CODE=/^[a-z]{2,3}(-[A-Za-z0-9]+)?$/,SIGN=/^(asl|bsl|jsl|ase|bfi|[a-z]{2,3}sl)$/i;
+const NAMES={english:"en",chinese:"zh-TW",japanese:"ja",korean:"ko",french:"fr",german:"de",spanish:"es",italian:"it",portuguese:"pt",portguese:"pt",swedish:"sv",indonesian:"id",czech:"cs",polish:"pl",greek:"el",latin:"la",thai:"th",viet:"vi",vietnamese:"vi",russian:"ru",ru:"ru",arabic:"ar",ar:"ar",hindi:"hi",welsh:"cy",dutch:"nl",turkish:"tr"};
 function build(g){
-  const h=g[0].map(x=>(x||"").trim()),c=g[1].map(x=>(x||"").trim());
-  const langs=[];let iCat=-1,iDate=-1,iStar=-1,iNote=-1;
+  const c0=(g[1]||[]).map(x=>(x||"").trim());
+  const start=c0.some(x=>/^id$/i.test(x))||c0.filter(x=>CODE.test(x)).length>=3?2:1;
+  const h=g[0].map(x=>(x||"").trim()),c=start===2?c0:[],lo=h.map(x=>x.toLowerCase());
+  let idCol=c.findIndex(x=>/^id$/i.test(x));
+  if(idCol<0&&/^(id|title)$/.test(lo[0]))idCol=0;
+  let inCol=c.findIndex(x=>/^input text$/i.test(x));
+  const k0=idCol<0?0:idCol+1;
+  if(inCol<0&&/input|multi-translator/.test(lo[k0]||""))inCol=k0;
+  let iCat=-1,iDate=-1,iStar=-1,iNote=-1;
+  const used=new Set(),langs=[],notes=[];
+  const links=j=>{let n=0,u=0;for(let i=start;i<g.length&&n<40;i++){const v=(g[i][j]||"").trim();if(v){n++;if(/^https?:\/\//i.test(v))u++}}return n>0&&u/n>=.8};
   h.forEach((n,j)=>{
-    const l=n.toLowerCase();
+    const l=lo[j];
+    if(!n||j===idCol||j===inCol)return;
     if(l==="category")iCat=j;
     else if(l==="date")iDate=j;
     else if(l==="star")iStar=j;
     else if(l==="notes")iNote=j;
-    else if(j>1&&!/vo$/i.test(n)&&/^[a-z]{2,3}(-[A-Za-z]+)?$/.test(c[j]))langs.push({j,name:n.replace(/^Portguese$/,"Portuguese"),code:c[j]});
+    else if(/(^|\s)(vo|audio|voice)$/i.test(n))return;
+    else{
+      const m=n.match(/^(.+?)\s+notes?$/i);
+      if(m&&lo.includes(m[1].toLowerCase())){notes.push({j,base:m[1].toLowerCase()});return}
+      const link=links(j),c1=c[j]||"",known=CODE.test(c1)||!!NAMES[l];
+      let code=CODE.test(c1)?c1:NAMES[l]||l.replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"c"+j;
+      while(used.has(code))code+="-"+j;
+      used.add(code);
+      langs.push({j,hl:l,name:n.replace(/^Portguese$/,"Portuguese"),code,link,tts:known&&!link&&!SIGN.test(code)&&!SIGN.test(n)});
+    }
   });
+  notes.forEach(N=>{const L=langs.find(x=>x.hl===N.base);N.code=L?L.code:null});
   const rows=[];
-  for(let i=2;i<g.length;i++){
-    const r=g[i],id=(r[0]||"").trim();if(!id)continue;
-    const t={};let n=0;
+  for(let i=start;i<g.length;i++){
+    const r=g[i],id=idCol>=0?(r[idCol]||"").trim():"R"+(i+1);
+    if(!id)continue;
+    const t={},nn={};let n=0;
     for(const L of langs){const v=clean(r[L.j]);if(v){t[L.code]=v;n++}}
     if(!n)continue;
-    rows.push({id,set:/^\s*\d+\.\s/.test(r[1]||""),cat:(r[iCat]||"").trim(),date:(r[iDate]||"").trim(),sv:(r[iStar]||"").trim().toLowerCase(),nt:(r[iNote]||"").trim(),t});
+    for(const N of notes)if(N.code){const v=clean(r[N.j]);if(v)nn[N.code]=v}
+    const src=inCol>=0?(r[inCol]||""):Object.values(t)[0];
+    rows.push({id,set:/^\s*\d+\.\s/.test(src),cat:(r[iCat]||"").trim(),date:(r[iDate]||"").trim(),sv:(r[iStar]||"").trim().toLowerCase(),nt:(r[iNote]||"").trim(),t,nn});
   }
-  return{langs:langs.map(({name,code})=>({name,code})),rows};
+  return{langs:langs.map(({name,code,tts,link})=>({name,code,tts,link})),rows,start,idCol};
 }
 
 /* ===== STORE (IndexedDB) ===== */
@@ -178,7 +208,7 @@ const DB={
 
 /* ===== SYNC ===== */
 function load(d){
-  S.langs=d.langs;S.rows=d.rows;S.at=d.at;S.cur=null;S.q="";S.cats=[...new Set(d.rows.map(r=>r.cat))].filter(Boolean);S.cat=null;S.page=0;S.pick=null;
+  S.langs=d.langs;S.rows=d.rows;S.at=d.at;S.start=d.start||2;S.idCol=d.idCol??0;S.idx=S.idx.map((c,i)=>d.langs.some(l=>l.code===c)?c:(d.langs[i]||d.langs[0]).code);S.cur=null;S.q="";S.cats=[...new Set(d.rows.map(r=>r.cat))].filter(Boolean);S.cat=null;S.page=0;S.pick=null;
   S.map=new Map(d.rows.map(r=>[r.id,r]));
   S.rows.forEach(r=>{r.n={};for(const c in r.t)r.n[c]=norm(r.t[c])});
   if(!S.vis.some(c=>d.langs.some(l=>l.code===c)))S.vis=CFG.DEF_VIS.filter(c=>d.langs.some(l=>l.code===c));
@@ -194,9 +224,13 @@ async function ingest(text){
 }
 async function sync(){
   if(!S.url)throw new Error("Paste the sheet CSV link in Settings");
-  const r=await fetch(S.url,{cache:"no-store"});
-  if(!r.ok)throw new Error("HTTP "+r.status);
-  await ingest(await r.text());
+  let r;
+  try{r=await fetch(S.url,{cache:"no-store"})}
+  catch{throw new Error("could not reach the link. Offline, blocked, opened inside a preview window, or not a published CSV link")}
+  if(!r.ok)throw new Error("HTTP "+r.status+(r.status===400||r.status===404?", link not published or wrong":""));
+  const t=await r.text();
+  if(/^\s*<(!doctype|html)/i.test(t))throw new Error("the link returned a web page, not CSV. Publish the tab as CSV and use that link");
+  await ingest(t);
 }
 
 /* ===== SEARCH ===== */
@@ -223,12 +257,13 @@ function search(q,sc=S.scope,sk=S.scat){
 function rnd(){const p=S.rows.filter(r=>!r.set&&r.t.en),a=p.length?p:S.rows;return a[Math.random()*a.length|0]}
 function setCur(r,full){
   S.cur=r;S.full=!!full;
-  S.two=S.langs.map(l=>l.code).filter(c=>c!=="en"&&S.vis.includes(c)&&r.t[c]).sort(()=>Math.random()-.5).slice(0,2);
+  S.two=S.langs.map(l=>l.code).filter(c=>c!=="en"&&S.vis.includes(c)&&r.t[c]&&canSpeak(c)).sort(()=>Math.random()-.5).slice(0,2);
 }
 
 /* ===== AUDIO ===== */
 const AU=new Audio();
 function play(code,text){
+  if(!canSpeak(code))return;
   const t=split(text)[0];
   const say=()=>{try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(t);u.lang=code;speechSynthesis.speak(u)}catch{}};
   try{speechSynthesis.cancel()}catch{}
@@ -237,9 +272,14 @@ function play(code,text){
 }
 
 /* ===== VIEWS ===== */
+const canSpeak=c=>{const L=S.langs.find(l=>l.code===c);return !!L&&L.tts!==false&&!L.link};
 const cell=(r,c)=>{
-  const L=S.langs.findIndex(l=>l.code===c),[w,x]=split(r.t[c]);
-  return`<div class="row" style="--c:${tint(c)}"><span class="lang">${esc(S.langs[L].name)}</span><button class="tx" data-act="play" data-c="${esc(c)}" data-id="${esc(r.id)}" lang="${esc(c)}">${esc(w)}${x?`<small>${esc(x)}</small>`:""}</button></div>`;
+  const L=S.langs.findIndex(l=>l.code===c),M=S.langs[L],[w,x]=split(r.t[c]),n=(r.nn||{})[c];
+  const sub=(x?`<small>${esc(x)}</small>`:"")+(n?`<small>${esc(n)}</small>`:"");
+  const body=M.link&&/^https?:\/\//i.test(r.t[c])?`<a class="tx" href="${esc(r.t[c])}" target="_blank" rel="noopener noreferrer">Open link${sub}</a>`
+    :canSpeak(c)?`<button class="tx" data-act="play" data-c="${esc(c)}" data-id="${esc(r.id)}" lang="${esc(c)}">${esc(w)}${sub}</button>`
+    :`<div class="tx" lang="${esc(c)}" style="cursor:default">${esc(w)}${sub}</div>`;
+  return`<div class="row" style="--c:${tint(c)}"><span class="lang">${esc(M.name)}</span>${body}</div>`;
 };
 function card(r,hero,nv){
   const [w,x]=split(r.t.en||Object.values(r.t)[0]);
@@ -279,7 +319,7 @@ function idxHTML(){
   const keys=Object.keys(cnt).sort((x,y)=>lab(x).localeCompare(lab(y)));
   const pill=(k,t)=>`<button class="pill" style="--h:${chue(k)}" data-act="cat" data-k="${esc(k)}">${esc(t)}</button>`;
   const td=(r,i)=>`<td lang="${esc(S.idx[i])}">${esc(split(r.t[S.idx[i]]||"")[0])}</td>`;
-  const pc=(r,i)=>{const c=S.idx[i],v=r.t[c];return`<td>${v?`<button class="tx pl" data-act="play" data-c="${esc(c)}" data-id="${esc(r.id)}" lang="${esc(c)}" style="--c:${tint(c)}">${esc(split(v)[0])}</button>`:""}</td>`};
+  const pc=(r,i)=>{const c=S.idx[i],v=r.t[c];return`<td>${v&&canSpeak(c)?`<button class="tx pl" data-act="play" data-c="${esc(c)}" data-id="${esc(r.id)}" lang="${esc(c)}" style="--c:${tint(c)}">${esc(split(v)[0])}</button>`:esc(split(v||"")[0])}</td>`};
   const th=i=>`<th><select data-col="${i}" aria-label="Column language">${S.langs.map(l=>`<option value="${esc(l.code)}"${l.code===S.idx[i]?" selected":""}>${esc(l.name)}</option>`).join("")}</select></th>`;
   const rows=a.slice(S.page*P,(S.page+1)*P).map(r=>`<tr data-id="${esc(r.id)}">${td(r,0)}<td>${r.cat?pill(r.cat,lab(r.cat)):""}</td>${td(r,1)}${pc(r,2)}</tr>`).join("");
   return`<div class="acts"><button class="btn" data-act="cats">Categories</button><button class="btn" data-act="sort">${S.sort?"A-Z: on":"A-Z"}</button>${S.cat!==null?pill(S.cat,lab(S.cat)+" ×"):""}<span class="mute">${a.length} entries</span></div>
@@ -373,8 +413,9 @@ function exportNotes(kind){
 }
 
 /* ===== MC QUIZ (question language and choice count live in CFG.MC_Q / CFG.MC_N) ===== */
+const qlang=()=>S.langs.some(l=>l.code===CFG.MC_Q)?CFG.MC_Q:S.langs[0].code;
 function mcNew(){
-  const ql=CFG.MC_Q,tl=S.mc.lang,pool=S.rows.filter(r=>!r.set&&r.t[ql]&&r.t[tl]);
+  const ql=qlang(),tl=S.mc.lang,pool=S.rows.filter(r=>!r.set&&r.t[ql]&&r.t[tl]);
   if(pool.length<CFG.MC_N)return null;
   const pick=()=>pool[Math.random()*pool.length|0],tx=(r,c)=>split(r.t[c])[0];
   const row=pick(),opts=[row],seen=new Set([norm(tx(row,tl))]),qn=norm(tx(row,ql));
@@ -386,7 +427,7 @@ function mcNew(){
 function mcAnswer(m){
   const tl=S.mc.lang,tx=(r,c)=>split(r.t[c])[0],ok=m.sel===m.ci;
   m.done=true;S.mcs.t++;if(ok)S.mcs.r++;
-  S.mcl.push({t:Date.now(),l:tl,q:tx(m.row,CFG.MC_Q),a:tx(m.row,tl),ok,c:ok?"":tx(m.opts[m.sel],tl)});
+  S.mcl.push({t:Date.now(),l:tl,q:tx(m.row,qlang()),a:tx(m.row,tl),ok,c:ok?"":tx(m.opts[m.sel],tl)});
   if(S.mcl.length>1000)S.mcl.splice(0,S.mcl.length-1000);
   LS.set("mcs",S.mcs);LS.set("mcl",S.mcl);
 }
@@ -397,7 +438,7 @@ function mcExport(){
   save(`mc-score-${new Date().toISOString().slice(0,10)}.txt`,[`${T(Date.now())} You scored ${S.mcs.r} out of ${S.mcs.t} questions!`,"",...lines].join("\n"),"text/plain");
 }
 function mcHTML(){
-  const ql=CFG.MC_Q,ls=S.langs.filter(l=>l.code!==ql);
+  const ql=qlang(),ls=S.langs.filter(l=>l.code!==ql&&!l.link);
   if(!S.rows.length||!ls.length)return homeHTML();
   if(!ls.some(l=>l.code===S.mc.lang))S.mc.lang=ls[0].code;
   const tl=S.mc.lang,m=S.mc.q||(S.mc.q=mcNew());
@@ -405,7 +446,7 @@ function mcHTML(){
 <div class="acts"><select class="btn" data-mclang aria-label="Test language">${ls.map(l=>`<option value="${esc(l.code)}"${l.code===tl?" selected":""}>${esc(l.name)}</option>`).join("")}</select></div>`;
   if(!m)return bar+`<div class="card mute">Not enough entries with both ${esc(nm(ql))} and ${esc(nm(tl))}.</div>`;
   const cls=i=>!m.done?(m.sel===i?" sel":""):i===m.sel?(i===m.ci?" ok":" bad"):i===m.ci?" hint":"";
-  const opt=(r,i)=>`<div class="opt${cls(i)}"><button class="ob" data-act="mcsel" data-i="${i}" lang="${esc(tl)}"><span class="ltr">${String.fromCharCode(65+i)}</span>${esc(split(r.t[tl])[0])}</button><button class="sp" data-act="play" data-c="${esc(tl)}" data-id="${esc(r.id)}" aria-label="Play">▸</button></div>`;
+  const opt=(r,i)=>`<div class="opt${cls(i)}"><button class="ob" data-act="mcsel" data-i="${i}" lang="${esc(tl)}"><span class="ltr">${String.fromCharCode(65+i)}</span>${esc(split(r.t[tl])[0])}</button>${canSpeak(tl)?`<button class="sp" data-act="play" data-c="${esc(tl)}" data-id="${esc(r.id)}" aria-label="Play">▸</button>`:""}</div>`;
   return bar+`<div class="card"><div class="mcq"><b>Which of the following means “${esc(split(m.row.t[ql])[0])}”?</b></div><div class="mcg">${m.opts.map(opt).join("")}</div><div class="acts mid">${m.done?`<button class="btn p" data-act="mcnext">Next</button>`:`<button class="btn p" data-act="mcgo" ${m.sel===null?"disabled":""}>Confirm</button>`}</div></div>`;
 }
 
@@ -440,8 +481,8 @@ async function exportSheet(){
   let is=ix("star"),inn=ix("notes");
   if(is<0){is=h.length;h.push("star")}
   if(inn<0){inn=h.length;h.push("notes")}
-  for(let i=2;i<g.length;i++){
-    const r=S.map.get((g[i][0]||"").trim());if(!r)continue;
+  for(let i=S.start;i<g.length;i++){
+    const r=S.map.get(S.idCol>=0?(g[i][S.idCol]||"").trim():"R"+(i+1));if(!r)continue;
     while(g[i].length<=inn)g[i].push("");
     if(S.likes[r.id])g[i][is]=new Date(S.likes[r.id]).toLocaleString("sv-SE").slice(0,10);
     else if(S.nostar[r.id])g[i][is]="no";
@@ -450,7 +491,7 @@ async function exportSheet(){
   g.forEach(r=>{while(r.length<h.length)r.push("")});
   const q=v=>'"'+String(v).replace(/"/g,'""')+'"';
   save(`sheet-export-${new Date().toISOString().slice(0,10)}.csv`,"\uFEFF"+g.map(r=>r.map(q).join(",")).join("\r\n"),"text/csv");
-  toast("Exported "+(g.length-2)+" rows");
+  toast("Exported "+(g.length-S.start)+" rows");
 }
 
 /* ===== ROUTER + EVENTS ===== */
